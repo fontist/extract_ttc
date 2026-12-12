@@ -1,0 +1,15 @@
+[package]
+name = "extract_ttc_native"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "BSD-3-Clause"
+description = "Rust extension for the extract_ttc gem: the TTC/TTF binary layer as ExtractTtc::Native"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# `bytes` gives RString::to_bytes / str_from_slice: table data crosses
+# the FFI boundary as binary Ruby Strings, never as Arrays.
+magnus = { version = "0.9", features = ["bytes"] }

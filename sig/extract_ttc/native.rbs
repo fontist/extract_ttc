@@ -1,0 +1,28 @@
+module ExtractTtc
+  # The Rust engine tier (ext/extract_ttc_native). Defined by the native
+  # extension when it loads; absent on engines that cannot build it and
+  # under EXTRACT_TTC_PURE_RUBY=1, when the pure-Ruby implementation runs.
+  module Native
+    def self.available?: () -> bool
+
+    # Whether the bytes are a TrueType Collection with at least one font.
+    def self.detect: (String data) -> bool
+
+    # The TTC header, reading exactly 12 + 4 * numFonts bytes from io.
+    # nil when the stream is not a complete header.
+    def self.read_collection: (IO io) -> { tag: String, major_version: Integer, minor_version: Integer, num_fonts: Integer, font_offsets: Array[Integer] }?
+
+    # A font's offset table and table directory from io's current position,
+    # reading exactly 12 + 16 * numTables bytes. nil when the stream is not
+    # a complete directory.
+    def self.read_font_directory: (IO io) -> { header: { sfnt_version: Integer, num_tables: Integer, search_range: Integer, entry_selector: Integer, range_shift: Integer }, tables: Array[{ tag: String, checksum: Integer, offset: Integer, table_length: Integer }] }?
+
+    # The TrueType checksum: the sum of the big-endian uint32 words.
+    def self.checksum: (String data) -> Integer
+
+    # The bytes TrueTypeFont#to_file writes. Each table entry is
+    # [tag, checksum, offset, table_length, data], where offset is the
+    # table's offset in the source font.
+    def self.build_ttf: ({ sfnt_version: Integer, num_tables: Integer, search_range: Integer, entry_selector: Integer, range_shift: Integer } header, Array[[String, Integer, Integer, Integer, String?]] tables) -> String
+  end
+end

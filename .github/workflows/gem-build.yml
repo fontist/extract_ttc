@@ -1,0 +1,219 @@
+---
+name: Build gems
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [main, "cross-gem/*", "pkg/*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-data:
+    runs-on: ubuntu-22.04
+    outputs:
+      result: ${{ steps.fetch.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The cross-gem build runs plain `cargo rustc`, which re-resolves
+      # and rewrites the lock whenever the ext manifest's floor outpaces
+      # the committed lock. Fail early instead of silently floating the
+      # shipped engine.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Assert the ext lock is consistent with the manifests
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - id: fetch
+        uses: oxidize-rb/actions/fetch-ci-data@v1
+        with:
+          supported-ruby-platforms: |
+            exclude: [x64-mingw32, arm-linux, aarch64-linux-musl, arm-linux-musl, x86_64-linux-musl]
+          stable-ruby-versions: |
+            only: [3.2, 3.3, 3.4, 4.0]
+
+  native:
+    name: Build native gems
+    needs: ci-data
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-platform: ${{ fromJSON(needs.ci-data.outputs.result).supported-ruby-platforms }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      # Pinned to the exact release: the floating major tag moves its
+      # rake-compiler-dock image, and one runner/toolchain drift re-breaks
+      # every windows leg at once. Bump deliberately, not passively.
+      - uses: oxidize-rb/actions/cross-gem@v1.5.0
+        id: cross-gem
+        with:
+          platform: ${{ matrix.ruby-platform }}
+          ruby-versions: "3.2,3.3,3.4,4.0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-gem-${{ matrix.ruby-platform }}
+          path: ${{ steps.cross-gem.outputs.gem-path }}
+          if-no-files-found: error
+
+  # Smoke test Linux x86_64 gem
+  smoke-linux:
+    name: Smoke test Linux x86_64
+    needs: native
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-x86_64-linux
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  # Smoke test Linux ARM64 gem
+  smoke-linux-arm:
+    name: Smoke test Linux ARM64
+    needs: native
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-aarch64-linux
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  # Smoke test macOS Apple Silicon gem
+  smoke-macos-arm:
+    name: Smoke test macOS ARM64
+    needs: native
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-arm64-darwin
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  # Smoke test macOS Intel gem
+  smoke-macos-intel:
+    name: Smoke test macOS x86_64
+    needs: native
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-x86_64-darwin
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  # Smoke test Windows x64 gem
+  smoke-windows:
+    name: Smoke test Windows x64
+    needs: native
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-x64-mingw-ucrt
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  # Smoke test Windows ARM64 gem (cross-compiled via Docker)
+  smoke-windows-arm:
+    name: Smoke test Windows ARM64
+    needs: native
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-aarch64-mingw-ucrt
+          path: pkg/
+
+      - name: Install and test gem
+        run: |
+          gem install pkg/extract_ttc-*.gem --verbose
+          ruby .github/scripts/test_installed_gem.rb
+
+  source:
+    name: Build source gem
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+          cargo-cache: true
+          cache-version: v2
+
+      - name: Build source gem
+        run: bundle exec rake gem:native:any
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-gem-any
+          path: pkg/*.gem
+          if-no-files-found: error

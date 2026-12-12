@@ -6,8 +6,14 @@ image:https://img.shields.io/github/issues-pr-raw/fontist/extract_ttc.svg["Pull 
 
 == Purpose
 
-`ExtractTTC` is a pure Ruby gem that extracts individual TrueType font files
-(`.ttf`) from TrueType Collection files (`.ttc`).
+`ExtractTTC` extracts individual TrueType font files (`.ttf`) from TrueType
+Collection files (`.ttc`).
+
+On CRuby the binary layer — reading the collection and font structures,
+computing checksums, and writing the font files — runs on a bundled Rust
+extension (`ext/extract_ttc_native`). Everywhere else, and whenever the
+extension cannot be built, the gem falls back to its pure-Ruby
+implementation. Both tiers write identical files.
 
 
 == Features
@@ -15,6 +21,7 @@ image:https://img.shields.io/github/issues-pr-raw/fontist/extract_ttc.svg["Pull 
 * <<simple-extraction,Simple extraction API>>
 * <<cli-usage,Command-line interface>>
 * <<custom-output,Custom output directories>>
+* <<native-engine,Rust-accelerated binary layer>>
 * <<declarative-structures,Declarative BinData structures>>
 * <<domain-objects,Object-oriented domain objects>>
 * <<error-handling,Comprehensive error handling>>
@@ -26,6 +33,10 @@ image:https://img.shields.io/github/issues-pr-raw/fontist/extract_ttc.svg["Pull 
 ExtractTTC uses a model-driven architecture where domain objects
 inherit from `BinData::Record` and handle their own binary I/O through
 declarative structure definitions.
+
+Those records are filled in by the Rust engine when `ExtractTtc::Native`
+is loaded, and by BinData itself otherwise — same fields, same bytes, same
+errors either way (<<native-engine, see Rust-accelerated binary layer>>).
 
 .ExtractTTC architecture overview
 [source]
@@ -770,6 +781,7 @@ sig/
 ├── extract_ttc.rbs                        # Main API signatures
 └── extract_ttc/
     ├── configuration.rbs
+    ├── native.rbs                         # ExtractTtc::Native (Rust tier)
     ├── true_type_collection.rbs
     ├── true_type_font.rbs
     ├── models/
@@ -780,13 +792,67 @@ sig/
         └── output_path_generator.rbs
 ----
 
+[[native-engine]]
+== Rust-accelerated binary layer
+
+=== General
+
+`ext/extract_ttc_native` is a Rust extension (built with rb-sys + magnus)
+that ports the gem's binary layer: the TrueType Collection header, the TTF
+offset table and table directory, the TrueType checksum, and the writer
+behind `TrueTypeFont#to_file`. It is exposed as `ExtractTtc::Native`, and the
+domain objects route through it when it is loaded.
+
+The Ruby code is the reference. The extension reproduces it byte for byte,
+and the spec suite runs against both tiers, comparing what they write.
+
+.Checking which tier is active
+[source,ruby]
+----
+require "extract_ttc"
+
+ExtractTtc::Native.available?
+# => true  (the extension is loaded)
+----
+
+=== Falling back to pure Ruby
+
+Set `EXTRACT_TTC_PURE_RUBY=1` to use the pure-Ruby implementation at
+runtime:
+
+[source,shell]
+----
+EXTRACT_TTC_PURE_RUBY=1 ruby -e 'require "extract_ttc"; p ExtractTtc::Native.available?'
+# => false
+----
+
+The same variable skips the extension at *build* time, so a source install
+compiles nothing. The extension is also skipped on Rubies that cannot load
+it, and on machines with no Rust toolchain — the source gem installs cleanly
+there and runs pure Ruby. The precompiled platform gems (`x86_64-linux`,
+`aarch64-linux`, `arm64-darwin`, `x86_64-darwin`, `x64-mingw-ucrt`,
+`aarch64-mingw-ucrt`) ship it already built.
+
+=== Building the extension from source
+
+[source,shell]
+----
+bundle exec rake compile    # build into lib/extract_ttc/
+bundle exec rspec            # run the suite; CI runs it on both tiers
+----
+
 [[high-performance]]
 == High performance binary parsing
 
-ExtractTTC achieves high performance through BinData's efficient binary
-parsing implementation. The declarative structure definitions compile
-to optimized read/write operations, providing performance equivalent to
-hand-written binary I/O code.
+The binary layer — parsing the collection and the font structures, and
+assembling the font files including their checksums — runs in Rust
+(<<native-engine, see above>>). The `BinData` structures the domain objects
+inherit stay the public API: they describe the format, and the Rust tier
+fills them in.
+
+On the reference fixture (a 2.3 MB collection of 6 fonts, extracted to
+separate files), the Rust tier runs ~22x faster than the pure-Ruby tier,
+writing byte-identical output.
 
 
 == Development
@@ -809,6 +875,19 @@ bin/setup
 
 This will install dependencies and prepare the development environment.
 
+=== Building the extension
+
+The Rust extension is compiled into `lib/extract_ttc/` before the suite runs
+(`bin/setup` does it for you):
+
+[source,shell]
+----
+bundle exec rake compile
+
+# Lint and test the extension itself
+cd ext/extract_ttc_native && cargo clippy --all-features --all-targets -- -D warnings && cargo test
+----
+
 === Running tests
 
 Run the complete test suite with RSpec.
@@ -826,6 +905,9 @@ bundle exec rspec spec/extract_ttc/true_type_collection_spec.rb
 
 # Run tests for a component
 bundle exec rspec spec/extract_ttc/utilities/
+
+# Run again on the pure-Ruby tier — the fallback has to keep working
+EXTRACT_TTC_PURE_RUBY=1 bundle exec rspec
 ----
 
 === Test organization
@@ -841,6 +923,7 @@ spec/
 ├── spec_helper.rb
 ├── extract_ttc/
 │   ├── configuration_spec.rb
+│   ├── native_spec.rb                  # Native/pure-Ruby parity
 │   ├── true_type_collection_spec.rb
 │   ├── true_type_font_spec.rb
 │   ├── models/

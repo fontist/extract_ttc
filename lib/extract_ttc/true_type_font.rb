@@ -2,6 +2,7 @@
 
 require "bindata"
 require_relative "constants"
+require_relative "native"
 require_relative "utilities/checksum_calculator"
 
 module ExtractTtc
@@ -48,6 +49,30 @@ module ExtractTtc
 
     # Table data is stored separately since it's at variable offsets
     attr_accessor :table_data
+
+    # Read a TrueType Font's offset table and table directory
+    #
+    # Consumes exactly the bytes BinData consumes (the 12-byte offset
+    # table plus numTables directory entries), whichever tier decodes
+    # them. Anything malformed is handed to BinData — the reference
+    # reader — so a short directory still raises EOFError on both tiers.
+    # A stream that cannot rewind is BinData's too: handing the bytes
+    # back needs a seek.
+    #
+    # @param io [IO] Stream to read from, positioned at the font's offset
+    # @param options [Hash] Field values, as BinData::Record.read takes
+    # @return [TrueTypeFont] A new instance
+    def self.read(io, options = {})
+      return super unless ExtractTtc::Native.available?
+      return super unless io.respond_to?(:pos) && io.respond_to?(:seek)
+
+      start = io.pos
+      parsed = ExtractTtc::Native.read_font_directory(io)
+      return new(options.merge(parsed)) if parsed
+
+      io.seek(start)
+      super
+    end
 
     # Read TrueType Font from a file
     #
@@ -101,10 +126,21 @@ module ExtractTtc
     # Writes the complete TTF structure to disk, including proper checksum
     # calculation and table alignment.
     #
+    # The Rust engine assembles the bytes when ExtractTtc::Native is
+    # available — this is the gem's hot path, since the reference walks
+    # the finished file a word at a time to checksum it. Both tiers write
+    # identical bytes; the methods below are the reference.
+    #
     # @param path [String] Path where the TTF file will be written
     # @return [Integer] Number of bytes written
     # @raise [IOError] if writing fails
     def to_file(path)
+      if ExtractTtc::Native.available?
+        bytes = native_bytes
+        File.binwrite(path, bytes)
+        return bytes.bytesize
+      end
+
       File.open(path, "wb") do |io|
         # Write header and tables (directory)
         write_structure(io)
@@ -158,6 +194,32 @@ module ExtractTtc
     end
 
     private
+
+    # The file as a binary String, on the Rust tier.
+    #
+    # Table data travels as binary Strings and each directory entry as
+    # [tag, checksum, offset, table_length, data] — the record's own
+    # fields, in field order. Note that `offset` is the table's offset in
+    # the *source* font: the reference's checksum adjustment is written
+    # there, so the extension has to see it too.
+    #
+    # @return [String] The bytes TrueTypeFont#to_file writes
+    # @raise [IOError] if a table's data is missing
+    def native_bytes
+      ExtractTtc::Native.build_ttf(
+        {
+          sfnt_version: header.sfnt_version.to_i,
+          num_tables: header.num_tables.to_i,
+          search_range: header.search_range.to_i,
+          entry_selector: header.entry_selector.to_i,
+          range_shift: header.range_shift.to_i,
+        },
+        tables.map do |entry|
+          [entry.tag.to_s, entry.checksum.to_i, entry.offset.to_i,
+           entry.table_length.to_i, @table_data[entry.tag]]
+        end,
+      )
+    end
 
     # Write the structure (header + table directory) to IO
     #
