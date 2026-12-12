@@ -193,7 +193,7 @@ fn build_ttf(header: RHash, tables: RArray) -> Result<RString, Error> {
     };
 
     let mut directory = Vec::with_capacity(tables.len());
-    let mut table_data: HashMap<Tag, Vec<u8>> = HashMap::with_capacity(tables.len());
+    let mut table_data: HashMap<Tag, Option<Vec<u8>>> = HashMap::with_capacity(tables.len());
     for index in 0..tables.len() {
         let row: RArray = tables.entry(index as isize)?;
         let tag: RString = row.entry(0)?;
@@ -202,10 +202,9 @@ fn build_ttf(header: RHash, tables: RArray) -> Result<RString, Error> {
         let tag_bytes = tag.to_bytes();
         let tag: Tag = (&tag_bytes[..]).try_into().map_err(|_| tag_error())?;
         // Keyed by tag, as `@table_data` is: a repeated tag resolves to
-        // the last data written, for every entry that carries it.
-        if let Some(data) = data {
-            table_data.insert(tag, data.to_bytes().to_vec());
-        }
+        // the last data written — including nil, which fails every entry
+        // carrying the tag, as it does in the reference.
+        table_data.insert(tag, data.map(|data| data.to_bytes().to_vec()));
         directory.push(font::TableDirectory {
             tag,
             checksum: row.entry(1)?,

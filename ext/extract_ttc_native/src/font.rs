@@ -115,11 +115,14 @@ impl MissingTableData {
 /// The bytes `TrueTypeFont#to_file` writes, in the order it writes them.
 ///
 /// `table_data` is the record's `@table_data` hash — keyed by tag, not
-/// by directory index, exactly as the reference looks each entry up.
+/// by directory index, exactly as the reference looks each entry up. A
+/// `None` value is a tag whose read came back empty: the reference
+/// stores that `nil` in the hash, so every entry carrying the tag fails,
+/// and so does this.
 pub fn build_ttf(
     header: &OffsetTable,
     tables: &[TableDirectory],
-    table_data: &HashMap<Tag, Vec<u8>>,
+    table_data: &HashMap<Tag, Option<Vec<u8>>>,
 ) -> Result<Vec<u8>, MissingTableData> {
     let mut out = Vec::new();
     write_structure(&mut out, header, tables);
@@ -151,13 +154,14 @@ fn write_structure(out: &mut Vec<u8>, header: &OffsetTable, tables: &[TableDirec
 fn write_table_data_with_offsets(
     out: &mut Vec<u8>,
     tables: &[TableDirectory],
-    table_data: &HashMap<Tag, Vec<u8>>,
+    table_data: &HashMap<Tag, Option<Vec<u8>>>,
 ) -> Result<(), MissingTableData> {
     for (index, entry) in tables.iter().enumerate() {
         let current_position = out.len();
 
         let data = table_data
             .get(&entry.tag)
+            .and_then(Option::as_deref)
             .ok_or(MissingTableData(entry.tag))?;
         out.extend_from_slice(data);
 
@@ -260,7 +264,10 @@ mod tests {
     #[test]
     fn writes_header_directory_then_aligned_data() {
         let tables = [entry(b"cmap", 0xA, 0x900, 3), entry(b"hmtx", 0xB, 0xA00, 4)];
-        let data = HashMap::from([(*b"cmap", vec![1, 2, 3]), (*b"hmtx", vec![9; 4])]);
+        let data = HashMap::from([
+            (*b"cmap", Some(vec![1, 2, 3])),
+            (*b"hmtx", Some(vec![9; 4])),
+        ]);
 
         let out = build_ttf(&header(2), &tables, &data).expect("built");
 
@@ -282,7 +289,7 @@ mod tests {
         // head.offset 20 puts the adjustment write at byte 28 — the first
         // word of the table data — so the buffer does not grow.
         let tables = [entry(b"head", 0xB, 20, 12)];
-        let data = HashMap::from([(*b"head", vec![0xFF; 12])]);
+        let data = HashMap::from([(*b"head", Some(vec![0xFF; 12]))]);
 
         let out = build_ttf(&header(1), &tables, &data).expect("built");
 
@@ -304,7 +311,7 @@ mod tests {
         // writer just patched into the new directory: here it points at
         // byte 24, the head entry's own tableLength field.
         let tables = [entry(b"head", 0xB, 0x10, 4)];
-        let data = HashMap::from([(*b"head", vec![0x11; 4])]);
+        let data = HashMap::from([(*b"head", Some(vec![0x11; 4]))]);
         let out = build_ttf(&header(1), &tables, &data).expect("built");
 
         let mut pre = out.clone();
@@ -318,7 +325,7 @@ mod tests {
     #[test]
     fn grows_the_buffer_when_the_head_source_offset_is_past_the_end() {
         let tables = [entry(b"head", 0xB, 0x1000, 4)];
-        let data = HashMap::from([(*b"head", vec![0x11; 4])]);
+        let data = HashMap::from([(*b"head", Some(vec![0x11; 4]))]);
         let out = build_ttf(&header(1), &tables, &data).expect("built");
 
         assert_eq!(out.len(), 0x1000 + 12);
@@ -332,7 +339,7 @@ mod tests {
     #[test]
     fn skips_the_adjustment_when_there_is_no_head_table() {
         let tables = [entry(b"cmap", 0xA, 0x900, 4)];
-        let data = HashMap::from([(*b"cmap", vec![7; 4])]);
+        let data = HashMap::from([(*b"cmap", Some(vec![7; 4]))]);
         let out = build_ttf(&header(1), &tables, &data).expect("built");
         assert_eq!(out.len(), 32);
         assert_eq!(&out[28..32], &[7, 7, 7, 7]);
@@ -344,5 +351,28 @@ mod tests {
         let err = build_ttf(&header(1), &tables, &HashMap::new()).expect_err("missing table data");
         assert_eq!(err, MissingTableData(*b"head"));
         assert_eq!(err.message(), "Missing table data for tag 'head'");
+    }
+
+    #[test]
+    fn a_nil_entry_fails_every_entry_carrying_the_tag() {
+        // The reference's `@table_data[tag] = io.read(len)` stores the nil
+        // when a read comes back empty, so a repeated tag loses the data of
+        // every entry that carries it.
+        let tables = [entry(b"cmap", 0xA, 0x100, 4), entry(b"cmap", 0xA, 0x104, 4)];
+        let data = HashMap::from([(*b"cmap", None)]);
+        let err = build_ttf(&header(2), &tables, &data).expect_err("missing table data");
+        assert_eq!(err, MissingTableData(*b"cmap"));
+    }
+
+    #[test]
+    fn a_repeated_tag_writes_the_last_data_for_every_entry() {
+        let tables = [entry(b"cmap", 0xA, 0x100, 4), entry(b"cmap", 0xA, 0x104, 4)];
+        let data = HashMap::from([(*b"cmap", Some(vec![7; 4]))]);
+        let out = build_ttf(&header(2), &tables, &data).expect("built");
+
+        // 12 bytes of offset table, 2 x 16 bytes of directory, then the
+        // same four bytes twice.
+        assert_eq!(out.len(), 52);
+        assert_eq!(&out[44..52], &[7; 8]);
     }
 }
