@@ -4,6 +4,11 @@ require_relative "extract_ttc/version"
 require_relative "extract_ttc/constants"
 require_relative "extract_ttc/configuration"
 
+# The Rust engine tier (availability probe; the extension itself is
+# compiled in or absent). Loaded before the domain objects, which route
+# their binary layer through it when it is available.
+require_relative "extract_ttc/native"
+
 # Domain objects (binary data objects)
 require_relative "extract_ttc/true_type_collection"
 require_relative "extract_ttc/true_type_font"

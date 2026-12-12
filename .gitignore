@@ -11,3 +11,11 @@
 
 # remote file cache
 .rubocop-*
+
+# Native extension build artifacts (rb-sys / rake-compiler)
+/target/
+/ext/*/target/
+/lib/extract_ttc/*.bundle
+/lib/extract_ttc/*.so
+# Per-ABI staging dirs the cross gems carry (lib/extract_ttc/3.4/…)
+/lib/extract_ttc/[0-9]*/

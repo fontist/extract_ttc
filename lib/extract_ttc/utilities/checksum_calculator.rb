@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../constants"
+require_relative "../native"
 
 module ExtractTtc
   module Utilities
@@ -57,14 +58,30 @@ module ExtractTtc
 
       # Calculate checksum from an IO object.
       #
-      # Reads the IO stream in 4-byte chunks and calculates the uint32 checksum.
-      # This is the core checksum algorithm implementation.
+      # Reads the IO stream in 4-byte chunks and calculates the uint32
+      # checksum. This is the core checksum algorithm implementation.
+      #
+      # The Rust engine computes it over the whole stream when
+      # ExtractTtc::Native is available; the loop in +sum_uint32_words+
+      # is the reference implementation, and both return the same value.
       #
       # @param io [IO] the IO object to read from
       # @return [Integer] the calculated uint32 checksum
       # @api private
       def self.calculate_checksum_from_io(io)
         io.rewind
+        return sum_uint32_words(io) unless ExtractTtc::Native.available?
+
+        data = io.read
+        data ? ExtractTtc::Native.checksum(data) : 0
+      end
+
+      # The reference checksum: walk the stream 4 bytes at a time.
+      #
+      # @param io [IO] the IO object to read from
+      # @return [Integer] the calculated uint32 checksum
+      # @api private
+      def self.sum_uint32_words(io)
         sum = 0
 
         until io.eof?
@@ -83,7 +100,7 @@ module ExtractTtc
         sum
       end
 
-      private_class_method :calculate_checksum_from_io
+      private_class_method :calculate_checksum_from_io, :sum_uint32_words
     end
   end
 end

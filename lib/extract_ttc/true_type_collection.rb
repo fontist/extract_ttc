@@ -2,6 +2,7 @@
 
 require "bindata"
 require_relative "constants"
+require_relative "native"
 
 module ExtractTtc
   # TrueType Collection domain object using BinData
@@ -9,6 +10,10 @@ module ExtractTtc
   # Represents a complete TrueType Collection file using BinData's declarative
   # DSL for binary structure definition. The structure definition IS the
   # documentation, and BinData handles all low-level reading/writing.
+  #
+  # The record is filled by the Rust engine when ExtractTtc::Native is
+  # available, and by BinData otherwise; either way the fields and the
+  # errors are the reference implementation's.
   #
   # @example Reading and extracting fonts
   #   File.open("Helvetica.ttc", "rb") do |io|
@@ -24,6 +29,30 @@ module ExtractTtc
     uint16 :minor_version
     uint32 :num_fonts
     array :font_offsets, type: :uint32, initial_length: :num_fonts
+
+    # Read a TrueType Collection from a stream
+    #
+    # Consumes exactly the bytes BinData consumes (the 12-byte preamble
+    # plus numFonts offsets), whichever tier decodes them. Anything
+    # malformed is handed to BinData — the reference reader — so a wrong
+    # tag still raises BinData::ValidityError and a short header
+    # EOFError on both tiers. A stream that cannot rewind is BinData's
+    # too: handing the bytes back needs a seek.
+    #
+    # @param io [IO] Stream to read from
+    # @param options [Hash] Field values, as BinData::Record.read takes
+    # @return [TrueTypeCollection] A new instance
+    def self.read(io, options = {})
+      return super unless ExtractTtc::Native.available?
+      return super unless io.respond_to?(:pos) && io.respond_to?(:seek)
+
+      start = io.pos
+      parsed = ExtractTtc::Native.read_collection(io)
+      return new(options.merge(parsed)) if parsed
+
+      io.seek(start)
+      super
+    end
 
     # Read TrueType Collection from a file
     #
