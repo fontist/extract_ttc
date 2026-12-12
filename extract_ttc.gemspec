@@ -51,5 +51,5 @@ Gem::Specification.new do |spec|
   # rb_sys/mkmf at source-gem install time).
   spec.add_dependency "rb_sys", "~> 0.9.130"
 
-  spec.metadata["rubygems_mfa_required"] = "false"
+  spec.metadata["rubygems_mfa_required"] = "true"
 end
