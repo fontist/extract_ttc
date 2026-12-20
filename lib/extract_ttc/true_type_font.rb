@@ -67,11 +67,36 @@ module ExtractTtc
       return super unless io.respond_to?(:pos) && io.respond_to?(:seek)
 
       start = io.pos
-      parsed = ExtractTtc::Native.read_font_directory(io)
-      return new(options.merge(parsed)) if parsed
+      directory = ExtractTtc::Native.read_font_directory(io)
+      return new(options.merge(native_fields(directory))) if directory
 
       io.seek(start)
       super
+    end
+
+    # The BinData field values for a native FontDirectory.
+    #
+    # @param directory [ExtractTtc::Native::FontDirectory]
+    # @return [Hash] field values for {TrueTypeFont}
+    def self.native_fields(directory)
+      header = directory.header
+      {
+        header: {
+          sfnt_version: header.sfnt_version,
+          num_tables: header.num_tables,
+          search_range: header.search_range,
+          entry_selector: header.entry_selector,
+          range_shift: header.range_shift,
+        },
+        tables: directory.tables.map do |table|
+          {
+            tag: table.tag,
+            checksum: table.checksum,
+            offset: table.offset,
+            table_length: table.table_length,
+          }
+        end,
+      }
     end
 
     # Read TrueType Font from a file
