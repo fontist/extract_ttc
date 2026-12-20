@@ -112,11 +112,12 @@ RSpec.describe ExtractTtc::Native do
       native = described_class.read_collection(StringIO.new(fixture))
       reference = reference_collection(StringIO.new(fixture))
 
-      expect(native[:tag]).to eq(reference.tag.to_s)
-      expect(native[:major_version]).to eq(reference.major_version.to_i)
-      expect(native[:minor_version]).to eq(reference.minor_version.to_i)
-      expect(native[:num_fonts]).to eq(reference.num_fonts.to_i)
-      expect(native[:font_offsets]).to eq(reference.font_offsets.map(&:to_i))
+      expect(native).to be_a(described_class::CollectionHeader)
+      expect(native.tag).to eq(reference.tag.to_s)
+      expect(native.major_version).to eq(reference.major_version.to_i)
+      expect(native.minor_version).to eq(reference.minor_version.to_i)
+      expect(native.num_fonts).to eq(reference.num_fonts.to_i)
+      expect(native.font_offsets).to eq(reference.font_offsets.map(&:to_i))
     end
 
     it "consumes exactly the bytes the reference reader consumes" do
@@ -155,22 +156,25 @@ RSpec.describe ExtractTtc::Native do
       reference_io = StringIO.new(fixture)
       reference = reference_font(reference_io, offset)
 
-      expect(native[:header][:sfnt_version])
+      expect(native).to be_a(described_class::FontDirectory)
+      expect(native.header).to be_a(described_class::SfntHeader)
+      expect(native.header.sfnt_version)
         .to eq(reference.header.sfnt_version.to_i)
-      expect(native[:header][:num_tables])
+      expect(native.header.num_tables)
         .to eq(reference.header.num_tables.to_i)
-      expect(native[:header][:search_range])
+      expect(native.header.search_range)
         .to eq(reference.header.search_range.to_i)
-      expect(native[:header][:entry_selector])
+      expect(native.header.entry_selector)
         .to eq(reference.header.entry_selector.to_i)
-      expect(native[:header][:range_shift])
+      expect(native.header.range_shift)
         .to eq(reference.header.range_shift.to_i)
 
-      expect(native[:tables].map { |t| t[:tag] })
+      expect(native.tables).to all(be_a(described_class::TableRecord))
+      expect(native.tables.map(&:tag))
         .to eq(reference.tables.map { |t| t.tag.to_s })
 
-      native_rows = native[:tables].map do |table|
-        [table[:checksum], table[:offset], table[:table_length]]
+      native_rows = native.tables.map do |table|
+        [table.checksum, table.offset, table.table_length]
       end
       reference_rows = reference.tables.map do |table|
         [table.checksum.to_i, table.offset.to_i, table.table_length.to_i]

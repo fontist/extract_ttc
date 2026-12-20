@@ -24,7 +24,7 @@ mod font;
 
 use std::collections::HashMap;
 
-use magnus::{function, prelude::*, Error, RArray, RHash, RString, Ruby, Value};
+use magnus::{function, method, prelude::*, Error, RArray, RHash, RString, Ruby, Value};
 
 use crate::bytes::Tag;
 
@@ -69,16 +69,134 @@ fn detect(data: RString) -> bool {
     collection::detect(&data.to_bytes())
 }
 
-/// `ExtractTtc::Native.read_collection(io) -> Hash | nil` — the TTC
-/// header from `io`, consuming exactly the bytes the reference reader
-/// consumes (`12 + 4 * numFonts`) and leaving `io` positioned after
-/// them.
-///
-/// Returns `{tag:, major_version:, minor_version:, num_fonts:,
-/// font_offsets:}` — the `ExtractTtc::TrueTypeCollection` fields.
-fn read_collection(io: Value) -> Result<Option<RHash>, Error> {
-    let ruby = Ruby::get_with(io);
+/// `ExtractTtc::Native::CollectionHeader` — the TTC header fields of
+/// `ExtractTtc::TrueTypeCollection`, returned by `read_collection`.
+#[magnus::wrap(class = "ExtractTtc::Native::CollectionHeader", free_immediately, size)]
+struct CollectionHeader {
+    tag: String,
+    major_version: u16,
+    minor_version: u16,
+    num_fonts: u32,
+    font_offsets: Vec<u32>,
+}
 
+impl CollectionHeader {
+    fn tag(&self) -> String {
+        self.tag.clone()
+    }
+
+    fn major_version(&self) -> u16 {
+        self.major_version
+    }
+
+    fn minor_version(&self) -> u16 {
+        self.minor_version
+    }
+
+    fn num_fonts(&self) -> u32 {
+        self.num_fonts
+    }
+
+    fn font_offsets(ruby: &Ruby, rb_self: &Self) -> RArray {
+        ruby.ary_from_iter(rb_self.font_offsets.iter().copied())
+    }
+}
+
+/// `ExtractTtc::Native::SfntHeader` — the offset table fields of
+/// `ExtractTtc::OffsetTable`.
+#[derive(Clone, Copy)]
+#[magnus::wrap(class = "ExtractTtc::Native::SfntHeader", free_immediately, size)]
+struct SfntHeader {
+    sfnt_version: u32,
+    num_tables: u16,
+    search_range: u16,
+    entry_selector: u16,
+    range_shift: u16,
+}
+
+impl SfntHeader {
+    fn sfnt_version(&self) -> u32 {
+        self.sfnt_version
+    }
+
+    fn num_tables(&self) -> u16 {
+        self.num_tables
+    }
+
+    fn search_range(&self) -> u16 {
+        self.search_range
+    }
+
+    fn entry_selector(&self) -> u16 {
+        self.entry_selector
+    }
+
+    fn range_shift(&self) -> u16 {
+        self.range_shift
+    }
+}
+
+/// `ExtractTtc::Native::TableRecord` — one table directory entry
+/// (`ExtractTtc::TableDirectory`).
+#[derive(Clone)]
+#[magnus::wrap(class = "ExtractTtc::Native::TableRecord", free_immediately, size)]
+struct TableRecord {
+    tag: String,
+    checksum: u32,
+    offset: u32,
+    table_length: u32,
+}
+
+impl TableRecord {
+    fn tag(&self) -> String {
+        self.tag.clone()
+    }
+
+    fn checksum(&self) -> u32 {
+        self.checksum
+    }
+
+    fn offset(&self) -> u32 {
+        self.offset
+    }
+
+    fn table_length(&self) -> u32 {
+        self.table_length
+    }
+}
+
+/// `ExtractTtc::Native::FontDirectory` — the offset table and table
+/// directory of `ExtractTtc::TrueTypeFont`, returned by
+/// `read_font_directory`.
+#[magnus::wrap(class = "ExtractTtc::Native::FontDirectory", free_immediately, size)]
+struct FontDirectory {
+    header: SfntHeader,
+    tables: Vec<TableRecord>,
+}
+
+impl FontDirectory {
+    fn header(&self) -> SfntHeader {
+        self.header
+    }
+
+    fn tables(ruby: &Ruby, rb_self: &Self) -> Result<RArray, Error> {
+        let array = ruby.ary_new_capa(rb_self.tables.len());
+        for table in &rb_self.tables {
+            array.push(table.clone())?;
+        }
+        Ok(array)
+    }
+}
+
+/// `ExtractTtc::Native.read_collection(io) -> CollectionHeader | nil` —
+/// the TTC header from `io`, consuming exactly the bytes the reference
+/// reader consumes (`12 + 4 * numFonts`) and leaving `io` positioned
+/// after them.
+///
+/// The header carries the `ExtractTtc::TrueTypeCollection` fields
+/// (`tag`, `major_version`, `minor_version`, `num_fonts`,
+/// `font_offsets`).
+fn read_collection(io: Value) -> Result<Option<CollectionHeader>, Error> {
     let Some(preamble) = read_bytes(io, collection::PREAMBLE_LEN)? else {
         return Ok(None);
     };
@@ -100,33 +218,24 @@ fn read_collection(io: Value) -> Result<Option<RHash>, Error> {
         return Ok(None);
     };
 
-    let font_offsets = ruby.ary_new();
-    for offset in &parsed.font_offsets {
-        font_offsets.push(*offset)?;
-    }
-
-    let hash = ruby.hash_new();
-    hash.aset(
-        ruby.sym_new("tag"),
-        ruby.str_from_slice(&collection::TTC_TAG),
-    )?;
-    hash.aset(ruby.sym_new("major_version"), parsed.major_version)?;
-    hash.aset(ruby.sym_new("minor_version"), parsed.minor_version)?;
-    hash.aset(ruby.sym_new("num_fonts"), parsed.num_fonts())?;
-    hash.aset(ruby.sym_new("font_offsets"), font_offsets)?;
-    Ok(Some(hash))
+    Ok(Some(CollectionHeader {
+        tag: String::from_utf8_lossy(&collection::TTC_TAG).into_owned(),
+        major_version: parsed.major_version,
+        minor_version: parsed.minor_version,
+        num_fonts: parsed.num_fonts(),
+        font_offsets: parsed.font_offsets,
+    }))
 }
 
-/// `ExtractTtc::Native.read_font_directory(io) -> Hash | nil` — a TTF
-/// offset table and table directory from `io`'s current position,
+/// `ExtractTtc::Native.read_font_directory(io) -> FontDirectory | nil` —
+/// a TTF offset table and table directory from `io`'s current position,
 /// consuming exactly `12 + 16 * numTables` bytes.
 ///
-/// Returns `{header: {sfnt_version:, num_tables:, search_range:,
-/// entry_selector:, range_shift:}, tables: [{tag:, checksum:, offset:,
-/// table_length:}, ...]}` — the `ExtractTtc::TrueTypeFont` fields.
-fn read_font_directory(io: Value) -> Result<Option<RHash>, Error> {
-    let ruby = Ruby::get_with(io);
-
+/// The directory carries the `ExtractTtc::TrueTypeFont` fields: a
+/// `SfntHeader` (`sfnt_version`, `num_tables`, `search_range`,
+/// `entry_selector`, `range_shift`) and one `TableRecord` (`tag`,
+/// `checksum`, `offset`, `table_length`) per table.
+fn read_font_directory(io: Value) -> Result<Option<FontDirectory>, Error> {
     let Some(preamble) = read_bytes(io, font::OFFSET_TABLE_LEN)? else {
         return Ok(None);
     };
@@ -143,27 +252,24 @@ fn read_font_directory(io: Value) -> Result<Option<RHash>, Error> {
         return Ok(None);
     };
 
-    let header_hash = ruby.hash_new();
-    header_hash.aset(ruby.sym_new("sfnt_version"), header.sfnt_version)?;
-    header_hash.aset(ruby.sym_new("num_tables"), header.num_tables)?;
-    header_hash.aset(ruby.sym_new("search_range"), header.search_range)?;
-    header_hash.aset(ruby.sym_new("entry_selector"), header.entry_selector)?;
-    header_hash.aset(ruby.sym_new("range_shift"), header.range_shift)?;
+    let header = SfntHeader {
+        sfnt_version: header.sfnt_version,
+        num_tables: header.num_tables,
+        search_range: header.search_range,
+        entry_selector: header.entry_selector,
+        range_shift: header.range_shift,
+    };
+    let tables = tables
+        .iter()
+        .map(|table| TableRecord {
+            tag: String::from_utf8_lossy(&table.tag).into_owned(),
+            checksum: table.checksum,
+            offset: table.offset,
+            table_length: table.table_length,
+        })
+        .collect();
 
-    let tables_ary = ruby.ary_new();
-    for table in &tables {
-        let entry = ruby.hash_new();
-        entry.aset(ruby.sym_new("tag"), ruby.str_from_slice(&table.tag))?;
-        entry.aset(ruby.sym_new("checksum"), table.checksum)?;
-        entry.aset(ruby.sym_new("offset"), table.offset)?;
-        entry.aset(ruby.sym_new("table_length"), table.table_length)?;
-        tables_ary.push(entry)?;
-    }
-
-    let hash = ruby.hash_new();
-    hash.aset(ruby.sym_new("header"), header_hash)?;
-    hash.aset(ruby.sym_new("tables"), tables_ary)?;
-    Ok(Some(hash))
+    Ok(Some(FontDirectory { header, tables }))
 }
 
 /// `ExtractTtc::Native.checksum(data) -> Integer` — the TrueType
@@ -224,6 +330,33 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     // native surface lands under it as ExtractTtc::Native.
     let parent = ruby.define_module("ExtractTtc")?;
     let module = parent.define_module("Native")?;
+
+    let collection_header = module.define_class("CollectionHeader", ruby.class_object())?;
+    collection_header.define_method("tag", method!(CollectionHeader::tag, 0))?;
+    collection_header
+        .define_method("major_version", method!(CollectionHeader::major_version, 0))?;
+    collection_header
+        .define_method("minor_version", method!(CollectionHeader::minor_version, 0))?;
+    collection_header.define_method("num_fonts", method!(CollectionHeader::num_fonts, 0))?;
+    collection_header.define_method("font_offsets", method!(CollectionHeader::font_offsets, 0))?;
+
+    let sfnt_header = module.define_class("SfntHeader", ruby.class_object())?;
+    sfnt_header.define_method("sfnt_version", method!(SfntHeader::sfnt_version, 0))?;
+    sfnt_header.define_method("num_tables", method!(SfntHeader::num_tables, 0))?;
+    sfnt_header.define_method("search_range", method!(SfntHeader::search_range, 0))?;
+    sfnt_header.define_method("entry_selector", method!(SfntHeader::entry_selector, 0))?;
+    sfnt_header.define_method("range_shift", method!(SfntHeader::range_shift, 0))?;
+
+    let table_record = module.define_class("TableRecord", ruby.class_object())?;
+    table_record.define_method("tag", method!(TableRecord::tag, 0))?;
+    table_record.define_method("checksum", method!(TableRecord::checksum, 0))?;
+    table_record.define_method("offset", method!(TableRecord::offset, 0))?;
+    table_record.define_method("table_length", method!(TableRecord::table_length, 0))?;
+
+    let font_directory = module.define_class("FontDirectory", ruby.class_object())?;
+    font_directory.define_method("header", method!(FontDirectory::header, 0))?;
+    font_directory.define_method("tables", method!(FontDirectory::tables, 0))?;
+
     module.define_module_function("detect", function!(detect, 1))?;
     module.define_module_function("read_collection", function!(read_collection, 1))?;
     module.define_module_function("read_font_directory", function!(read_font_directory, 1))?;

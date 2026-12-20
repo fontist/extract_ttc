@@ -8,14 +8,46 @@ module ExtractTtc
     # Whether the bytes are a TrueType Collection with at least one font.
     def self.detect: (String data) -> bool
 
+    # The TTC header fields of ExtractTtc::TrueTypeCollection.
+    class CollectionHeader
+      def tag: () -> String
+      def major_version: () -> Integer
+      def minor_version: () -> Integer
+      def num_fonts: () -> Integer
+      def font_offsets: () -> Array[Integer]
+    end
+
+    # The offset table fields of ExtractTtc::OffsetTable.
+    class SfntHeader
+      def sfnt_version: () -> Integer
+      def num_tables: () -> Integer
+      def search_range: () -> Integer
+      def entry_selector: () -> Integer
+      def range_shift: () -> Integer
+    end
+
+    # One table directory entry, the ExtractTtc::TableDirectory fields.
+    class TableRecord
+      def tag: () -> String
+      def checksum: () -> Integer
+      def offset: () -> Integer
+      def table_length: () -> Integer
+    end
+
+    # The offset table and table directory of ExtractTtc::TrueTypeFont.
+    class FontDirectory
+      def header: () -> SfntHeader
+      def tables: () -> Array[TableRecord]
+    end
+
     # The TTC header, reading exactly 12 + 4 * numFonts bytes from io.
     # nil when the stream is not a complete header.
-    def self.read_collection: (IO io) -> { tag: String, major_version: Integer, minor_version: Integer, num_fonts: Integer, font_offsets: Array[Integer] }?
+    def self.read_collection: (IO io) -> CollectionHeader?
 
     # A font's offset table and table directory from io's current position,
     # reading exactly 12 + 16 * numTables bytes. nil when the stream is not
     # a complete directory.
-    def self.read_font_directory: (IO io) -> { header: { sfnt_version: Integer, num_tables: Integer, search_range: Integer, entry_selector: Integer, range_shift: Integer }, tables: Array[{ tag: String, checksum: Integer, offset: Integer, table_length: Integer }] }?
+    def self.read_font_directory: (IO io) -> FontDirectory?
 
     # The TrueType checksum: the sum of the big-endian uint32 words.
     def self.checksum: (String data) -> Integer

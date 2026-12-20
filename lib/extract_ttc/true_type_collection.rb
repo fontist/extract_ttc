@@ -47,11 +47,25 @@ module ExtractTtc
       return super unless io.respond_to?(:pos) && io.respond_to?(:seek)
 
       start = io.pos
-      parsed = ExtractTtc::Native.read_collection(io)
-      return new(options.merge(parsed)) if parsed
+      header = ExtractTtc::Native.read_collection(io)
+      return new(options.merge(native_fields(header))) if header
 
       io.seek(start)
       super
+    end
+
+    # The BinData field values for a native CollectionHeader.
+    #
+    # @param header [ExtractTtc::Native::CollectionHeader]
+    # @return [Hash] field values for {TrueTypeCollection}
+    def self.native_fields(header)
+      {
+        tag: header.tag,
+        major_version: header.major_version,
+        minor_version: header.minor_version,
+        num_fonts: header.num_fonts,
+        font_offsets: header.font_offsets,
+      }
     end
 
     # Read TrueType Collection from a file
