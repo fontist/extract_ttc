@@ -193,7 +193,7 @@ jobs:
           supported-ruby-platforms: |
             exclude: [x64-mingw32]
           stable-ruby-versions: |
-            only: [3.2, 3.3, 3.4, 4.0]
+            only: [3.2, 3.3, 3.4, 4.0, 4.1]
 
   build:
     name: Build native gems
@@ -213,6 +213,14 @@ jobs:
         with:
           ruby-version: "3.4"
 
+      # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
+      # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
+      # is published in the rbsys/* repositories as
+      # `docker-rake-compiler-dock-1.13` and carries 4.1.0. Pass its ruby set
+      # via RUBY_CC_VERSION, which rb-sys-dock reads directly when
+      # --ruby-versions is omitted (the --ruby-versions resolver would read
+      # the pinned 1.12.0 map and reject 4.1), and select the image with tag.
+      # Drop this when a stable rb_sys ships a 4.1-capable dock.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
         id: cross-gem
         env:
@@ -220,9 +228,10 @@ jobs:
           # toolchains for the musl platforms are not built against; the
           # full-matrix release (fontisan) disables it for those platforms.
           RUSTFLAGS: ${{ contains(matrix.ruby-platform, 'musl') && '-C target-feature=-crt-static' || '' }}
+          RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12:3.2.11"
         with:
           platform: ${{ matrix.ruby-platform }}
-          ruby-versions: "3.2,3.3,3.4,4.0"
+          tag: "docker-rake-compiler-dock-1.13"
       - uses: actions/upload-artifact@v4
         with:
           name: cross-gem-${{ matrix.ruby-platform }}

@@ -13,3 +13,8 @@ crate-type = ["cdylib"]
 # `bytes` gives RString::to_bytes / str_from_slice: table data crosses
 # the FFI boundary as binary Ruby Strings, never as Arrays.
 magnus = { version = "0.9", features = ["bytes"] }
+# Ruby 4.1 has no Rust stable-API implementation in rb-sys 0.9.127; the
+# compiled fallback supplies it. Enabled as a Cargo feature: the extconf's
+# use_stable_api_compiled_fallback only adds a rustflags --cfg, which does
+# not reach build scripts under the cross build's explicit --target.
+rb-sys = { version = "=0.9.127", default-features = false, features = ["stable-api-compiled-fallback"] }

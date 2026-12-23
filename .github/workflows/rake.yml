@@ -42,6 +42,12 @@ jobs:
         # aarch64-pc-windows-msvc is not in the os list: rb-sys lacks
         # prebuilt static libs for source builds there; the cross-compiled
         # aarch64-mingw-ucrt gem is covered by gem-build.yml.
+        exclude:
+          # ruby/setup-ruby has no Ruby 4.1 build for Windows yet
+          # ("Unknown version 4.1 for ruby on windows-2025"); add the
+          # windows-2025 4.1 leg when it ships.
+          - ruby: "4.1"
+            os: windows-2025
     steps:
       - uses: actions/checkout@v4
 
